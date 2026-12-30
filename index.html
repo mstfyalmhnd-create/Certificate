@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>شهادات الشكر والتقدير</title>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@700&family=Aref+Ruqaa:wght@700&family=El+Messiri:wght@700&family=Lalezar&family=Reem+Kufi:wght@700&family=Cairo:wght@400;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Cairo,sans-serif;background:#eef1f4;color:#14233b}
+main{max-width:720px;margin:auto;padding:16px}
+h1{font:700 2rem Amiri,serif;margin:8px 0 16px}
+label{display:block;margin-top:10px;font-weight:700}
+input,textarea,select,button{font:inherit;width:100%;padding:10px;border:1px solid #b8c1cc;border-radius:6px;background:#fff;color:inherit}
+input[type=color]{height:46px;padding:4px}
+button{margin-top:10px;background:#14233b;color:#fff;border:0;cursor:pointer;font-weight:700}
+button.alt{background:#fff;color:#14233b;border:1px solid #14233b}
+button.red{background:#a3232f}
+canvas{width:100%;height:auto;margin-top:16px;border:1px solid #b8c1cc;background:#fff}
+.row{display:flex;gap:8px}[hidden]{display:none!important}
+#gal{display:grid;grid-template-columns:1fr 1fr;gap:6px}#gal canvas{margin:0;cursor:pointer}#gal canvas.on{border:4px solid #a3232f}
+#screen{position:fixed;inset:0;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vh;text-align:center;padding:16px}
+#screen h2{font:700 clamp(1.6rem,5vw,3.5rem) Amiri,serif;margin:0}
+#qr img,#qr canvas{width:min(60vh,85vw)!important;height:auto!important;border:0;margin:0}
+#screen button{width:auto}
+</style>
+</head>
+<body>
+<main>
+<section id="login" hidden>
+  <h1>دخول المنظم</h1>
+  <label>البريد<input id="email" type="email"></label>
+  <label>كلمة المرور<input id="pass" type="password"></label>
+  <button id="bLogin">دخول</button>
+</section>
+
+<section id="admin" hidden>
+  <h1>لوحة الشهادات</h1>
+  <select id="list"></select>
+  <div class="row"><button id="bNew">مناسبة جديدة</button><button id="bOut" class="alt">خروج</button></div>
+  <div id="editor" hidden>
+    <canvas id="preview"></canvas>
+    <label>رقم التصميم (من 1 إلى 100000، و0 لتصميمك بألوانك)<input id="num" type="number" min="0" max="100000"></label>
+    <div class="row"><button id="bPrev" class="alt">السابق</button><button id="bRand" class="alt">عشوائي</button><button id="bNext" class="alt">التالي</button></div>
+    <div id="gal"></div>
+    <div id="fields"></div>
+    <button id="bSave">حفظ التعديلات</button>
+    <button id="bQR" class="alt">عرض الباركود على الشاشة</button>
+    <button id="bToggle" class="alt"></button>
+    <button id="bDel" class="red">حذف المناسبة</button>
+  </div>
+</section>
+
+<section id="guest" hidden>
+  <h1 id="gTitle">شهادتك</h1>
+  <div id="gForm"><label>اكتب اسمك الكامل<input id="name" maxlength="60"></label><button id="bMake">إصدار الشهادة</button></div>
+  <div id="result" hidden>
+    <canvas id="cert"></canvas>
+    <button id="bPng">تحميل صورة</button><button id="bPdf" class="alt">تحميل PDF</button>
+  </div>
+</section>
+<p id="msg" role="status"></p>
+</main>
+<div id="screen" hidden><h2 id="sTitle"></h2><div id="qr"></div><p>امسح الباركود واكتب اسمك لتحصل على شهادتك</p><button id="bClose" class="alt">رجوع</button></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const say=t=>$('msg').textContent=t;
+const DEF={design:1,title:'شهادة شكر وتقدير',org:'اسم الجهة',intro:'تتقدم بخالص الشكر والتقدير إلى',body:'لحضوركم ومشاركتكم الفاعلة، متمنين لكم دوام التوفيق والنجاح.',signer:'اسم المسؤول',role:'المنصب',date:'',main:'#14233b',accent:'#b08d3c',logo:'',sign:'',bg:''};
+const LABELS={title:'عنوان الشهادة',org:'اسم الجهة',intro:'السطر قبل الاسم',body:'نص الشهادة',signer:'اسم الموقّع',role:'منصبه',date:'التاريخ',main:'لون النص',accent:'لون الإطار والاسم',logo:'الشعار',sign:'صورة التوقيع',bg:'خلفية خاصة (اختياري، أفقية)'};
+let db, rows=[], cur=null;
+
+const load=src=>new Promise(r=>{if(!src)return r(null);const i=new Image();i.onload=()=>r(i);i.onerror=()=>r(null);i.src=src});
+const FONTS=['Amiri','Aref Ruqaa','Reem Kufi','Lalezar','El Messiri'];
+const HUES=[220,350,155,30,275,190,0,100,320,45];
+// 20 لون × 10 إطارات × 10 زوايا × 10 نقوش × 5 خطوط = 100000
+function design(n){
+  const i=n-1,p=i%20,h=HUES[p%10],dark=p>=10;
+  return{frame:Math.floor(i/20)%10,corner:Math.floor(i/200)%10,pat:Math.floor(i/2000)%10,font:FONTS[Math.floor(i/20000)%5],
+    paper:dark?`hsl(${h},45%,13%)`:`hsl(${h},40%,97%)`,main:dark?'#f4f1ea':`hsl(${h},55%,20%)`,accent:dark?`hsl(${(h+40)%360},75%,70%)`:`hsl(${(h+35)%360},65%,38%)`};
+}
+function decorate(c,W,H,s){
+  c.save();c.fillStyle=s.paper;c.fillRect(0,0,W,H);
+  c.strokeStyle=c.fillStyle=s.accent;
+  const dot=(x,y,r)=>{c.beginPath();c.arc(x,y,r,0,7);c.fill()};
+  const line=(...a)=>{c.beginPath();c.moveTo(a[0],a[1]);for(let i=2;i<a.length;i+=2)c.lineTo(a[i],a[i+1]);c.stroke()};
+  const ring=(x,y,r)=>{c.beginPath();c.arc(x,y,r,0,7);c.stroke()};
+  c.globalAlpha=.09;c.lineWidth=2;
+  if(s.pat)for(let x=40;x<W;x+=80)for(let y=40;y<H;y+=80){
+    [null,()=>dot(x,y,4),()=>ring(x,y,30),()=>line(x-40,y+40,x+40,y-40),()=>line(x,y-20,x+20,y,x,y+20,x-20,y,x,y-20),
+    ()=>{line(x-10,y,x+10,y);line(x,y-10,x,y+10)},()=>ring(x,y,57),()=>line(x-40,y,x,y-20,x+40,y),()=>c.strokeRect(x-18,y-18,36,36),()=>line(x-40,y,x+40,y)][s.pat]();
+  }
+  c.globalAlpha=1;
+  const box=(m,w,dash=[])=>{c.lineWidth=w;c.setLineDash(dash);c.strokeRect(m,m,W-2*m,H-2*m);c.setLineDash([])};
+  [()=>box(40,16),()=>{box(35,14);box(62,3)},()=>{box(35,3);box(50,3);box(65,3)},()=>box(45,8,[30,14]),()=>box(45,10,[2,16]),
+   ()=>{box(25,40);box(65,2)},()=>{c.fillRect(0,0,W,45);c.fillRect(0,H-45,W,45)},()=>{c.fillRect(W-70,0,70,H);box(30,3)},
+   ()=>{c.lineWidth=6;c.beginPath();c.roundRect?.(40,40,W-80,H-80,60);c.stroke()},()=>{for(let x=40;x<=W-40;x+=38){dot(x,40,9);dot(x,H-40,9)}for(let y=78;y<H-60;y+=38){dot(40,y,9);dot(W-40,y,9)}}][s.frame]();
+  for(const[x,y,a,b]of[[0,0,1,1],[W,0,-1,1],[0,H,1,-1],[W,H,-1,-1]]){
+    c.save();c.translate(x,y);c.scale(a,b);c.lineWidth=5;
+    [()=>{},()=>{c.beginPath();c.moveTo(0,0);c.lineTo(170,0);c.lineTo(0,170);c.fill()},()=>{ring(75,75,45);ring(75,75,25)},
+     ()=>{for(const r of[100,135,170])ring(0,0,r)},()=>{line(85,230,85,85,230,85);line(105,190,105,105,190,105)},
+     ()=>line(75,30,120,75,75,120,30,75,75,30),()=>{for(let i=0;i<5;i++){dot(90+i*30,90,9-i);dot(90,90+i*30,9-i)}},
+     ()=>{for(let i=0;i<=6;i++){const t=i*Math.PI/12;line(0,0,190*Math.cos(t),190*Math.sin(t))}},
+     ()=>{c.beginPath();c.moveTo(85,240);c.bezierCurveTo(85,85,85,85,240,85);c.stroke();dot(115,115,14)},
+     ()=>{for(let i=0;i<3;i++)line(90+i*35,0,0,90+i*35)}][s.corner]();
+    c.restore();
+  }
+  c.restore();
+}
+async function draw(cv,d,name){
+  const id=cv.drawId=(cv.drawId||0)+1;
+  const s=d.design>0?design(+d.design):null,F=s?s.font:'Amiri';
+  if(s)d={...d,main:s.main,accent:s.accent};
+  await document.fonts.load(`700 60px "${F}"`,'شهادة').catch(()=>{});
+  await Promise.all([document.fonts.load('700 60px Amiri','شهادة'),document.fonts.load('400 30px Cairo','شهادة')]).catch(()=>{});
+  const [bg,logo,sign]=await Promise.all([load(d.bg),load(d.logo),load(d.sign)]);
+  if(id!==cv.drawId)return;
+  const W=1600,H=1131,c=cv.getContext('2d');cv.width=W;cv.height=H;
+  c.fillStyle='#fff';c.fillRect(0,0,W,H);
+  if(bg)c.drawImage(bg,0,0,W,H);
+  else if(s)decorate(c,W,H,s);
+  else{c.strokeStyle=d.main;c.lineWidth=18;c.strokeRect(35,35,W-70,H-70);c.strokeStyle=d.accent;c.lineWidth=4;c.strokeRect(65,65,W-130,H-130)}
+  c.direction='rtl';c.textAlign='center';
+  const fit=(img,x,y,w,h)=>{const s=Math.min(w/img.width,h/img.height);c.drawImage(img,x-img.width*s/2,y,img.width*s,img.height*s)};
+  const text=(t,y,size,color,font='Cairo',x=W/2,max=1300)=>{c.fillStyle=color;c.font=`${font==='Cairo'?400:700} ${size}px "${font}"`;c.fillText(t,x,y,max)};
+  if(logo)fit(logo,W/2,90,320,170);
+  text(d.org,315,38,d.main);
+  text(d.title,430,82,d.main,F);
+  text(d.intro,520,34,d.main);
+  text(name,640,88,d.accent,F);
+  c.font='400 34px Cairo';let line='',y=740;
+  for(const w of d.body.split(/\s+/)){
+    if(line&&c.measureText(line+' '+w).width>1200){text(line,y,34,d.main);line=w;y+=58}else line=line?line+' '+w:w;
+  }
+  text(line,y,34,d.main);
+  text(d.signer,985,36,d.main,'Cairo',360,450);
+  text(d.role,1035,28,d.main,'Cairo',360,450);
+  if(sign)fit(sign,360,850,300,95);
+  text(d.date,1010,32,d.main,'Cairo',1240,450);
+}
+
+function shrink(file,key){return new Promise((ok,no)=>{
+  const u=URL.createObjectURL(file),i=new Image();
+  i.onload=()=>{const max=key==='bg'?1600:600,s=Math.min(1,max/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);ok(key==='bg'?c.toDataURL('image/jpeg',.85):c.toDataURL('image/png'))};
+  i.onerror=no;i.src=u})}
+
+const preview=()=>draw($('preview'),cur.data,'اسم الحاضر');
+function gallery(){
+  const n=+cur.data.design||0,first=Math.floor((Math.max(n,1)-1)/6)*6+1;
+  $('num').value=n;$('gal').replaceChildren();
+  for(let k=first;k<first+6&&k<=100000;k++){
+    const v=document.createElement('canvas');v.title='تصميم '+k;v.className=k===n?'on':'';
+    v.onclick=()=>pick(k);$('gal').append(v);draw(v,{...cur.data,design:k,bg:''},'اسم الحاضر');
+  }
+}
+function pick(n){cur.data.design=Math.min(100000,Math.max(0,Math.floor(n)||0));gallery();preview()}
+$('num').onchange=()=>pick(+$('num').value);
+$('bPrev').onclick=()=>pick(Math.max(1,(+cur.data.design||0)-6));
+$('bNext').onclick=()=>pick((+cur.data.design||0)+6);
+$('bRand').onclick=()=>pick(1+Math.floor(Math.random()*100000));
+function edit(row){
+  cur=row;$('editor').hidden=!row;if(!row)return;
+  row.data={...DEF,...row.data};$('list').value=row.id;$('fields').innerHTML='';
+  for(const k in LABELS){
+    const l=document.createElement('label');l.textContent=LABELS[k];
+    const img=['logo','sign','bg'].includes(k);
+    const i=document.createElement(k==='body'?'textarea':'input');
+    if(img){i.type='file';i.accept='image/*'}else{if(k==='main'||k==='accent')i.type='color';i.value=row.data[k]}
+    i.oninput=async()=>{if(img){if(!i.files[0])return;row.data[k]=await shrink(i.files[0],k)}else row.data[k]=i.value;preview()};
+    l.append(i);$('fields').append(l);
+    if(img){const b=document.createElement('button');b.className='alt';b.textContent='إزالة: '+LABELS[k];b.onclick=()=>{row.data[k]='';i.value='';preview()};$('fields').append(b)}
+  }
+  status();gallery();preview();
+}
+const status=()=>$('bToggle').textContent=cur.active?'إيقاف الباركود':'تشغيل الباركود (متوقف حالياً)';
+async function refresh(id){
+  const {data,error}=await db.from('events').select('*').order('created_at',{ascending:false});
+  if(error)return say('تعذر التحميل: '+error.message);
+  rows=data;$('list').replaceChildren(...rows.map(r=>new Option(r.data.org+' - '+r.data.title,r.id)));
+  edit(rows.find(r=>r.id===id)||rows[0]);
+}
+async function save(patch){
+  const {error}=await db.from('events').update(patch).eq('id',cur.id);
+  say(error?'لم يتم الحفظ: '+error.message:'تم الحفظ');return !error;
+}
+function show(s){for(const x of ['login','admin','guest'])$(x).hidden=x!==s}
+
+async function start(){
+  if(CONFIG.url.includes('YOUR-'))return say('أكمل ملف config.js أولاً ببيانات Supabase.');
+  db=supabase.createClient(CONFIG.url,CONFIG.key);
+  const eid=new URLSearchParams(location.search).get('e');
+  if(eid)return guest(eid);
+  const {data}=await db.auth.getSession();
+  if(data.session){show('admin');refresh()}else show('login');
+}
+async function guest(eid){
+  const get=async()=>(await db.rpc('get_event',{eid}));
+  const first=await get();
+  if(first.error)return say('تعذر الاتصال، أعد تحميل الصفحة.');
+  if(!first.data)return say('هذا الباركود متوقف حالياً.');
+  show('guest');$('gTitle').textContent=first.data.title;
+  $('bMake').onclick=async()=>{
+    const name=$('name').value.trim();if(!name)return say('اكتب اسمك أولاً.');
+    const {data,error}=await get();
+    if(error)return say('تعذر الاتصال، حاول مرة ثانية.');
+    if(!data){show('');return say('تم إيقاف هذا الباركود.')}
+    say('');await draw($('cert'),{...DEF,...data},name);$('result').hidden=false;
+  };
+  const file=()=>'شهادة - '+$('name').value.trim();
+  $('bPng').onclick=()=>$('cert').toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=file()+'.png';a.click()});
+  $('bPdf').onclick=()=>{const p=new jspdf.jsPDF({orientation:'l',unit:'mm',format:'a4'});p.addImage($('cert').toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);p.save(file()+'.pdf')};
+}
+
+$('bLogin').onclick=async()=>{
+  const {error}=await db.auth.signInWithPassword({email:$('email').value,password:$('pass').value});
+  if(error)return say('البريد أو كلمة المرور غير صحيحة.');
+  say('');show('admin');refresh();
+};
+$('bOut').onclick=async()=>{await db.auth.signOut();location.reload()};
+$('bNew').onclick=async()=>{const {data,error}=await db.from('events').insert({data:DEF}).select().single();if(error)return say(error.message);refresh(data.id)};
+$('list').onchange=()=>edit(rows.find(r=>r.id===$('list').value));
+$('bSave').onclick=async()=>{if(await save({data:cur.data}))$('list').selectedOptions[0].text=cur.data.org+' - '+cur.data.title};
+$('bToggle').onclick=async()=>{if(await save({active:!cur.active})){cur.active=!cur.active;status()}};
+$('bDel').onclick=async()=>{
+  const b=$('bDel');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='اضغط مرة ثانية للتأكيد';setTimeout(()=>{delete b.dataset.sure;b.textContent='حذف المناسبة'},3000);return}
+  const {error}=await db.from('events').delete().eq('id',cur.id);if(error)return say(error.message);refresh();
+};
+$('bQR').onclick=async()=>{
+  if(!await save({data:cur.data}))return;
+  $('qr').innerHTML='';$('sTitle').textContent=cur.data.org;
+  new QRCode($('qr'),{text:location.origin+location.pathname+'?e='+cur.id,width:800,height:800});
+  $('screen').hidden=false;document.documentElement.requestFullscreen?.().catch(()=>{});
+};
+$('bClose').onclick=()=>{$('screen').hidden=true;if(document.fullscreenElement)document.exitFullscreen()};
+start();
+</script>
+</body>
+</html>
